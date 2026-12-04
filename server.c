@@ -764,15 +764,19 @@ FLASHMEM bool file_search (char *path, const char *uri, vfs_file_t **file, const
     return *file != NULL;
 }
 
+FLASHMEM const char *get_hostpath (void)
+{
+    vfs_stat_t st;
+
+    return vfs_stat("/www", &st) == 0 && st.st_mode.directory ? "/www" : "/";
+}
+
 FLASHMEM const char *file_redirect (http_request_t *request, const char *uri, vfs_file_t **file, const char *mode)
 {
     char path[32];
     vfs_drive_t *flashfs = fs_get_flash_drive(true);
 
-    if(flashfs)
-        strcpy(path, flashfs->path);
-    else
-        *path = '\0';
+    strcpy(path, flashfs ? flashfs->path : "");
 
     if(!strcmp(uri, "/")) {
 
@@ -783,7 +787,7 @@ FLASHMEM const char *file_redirect (http_request_t *request, const char *uri, vf
                 uri = "/index.html";
                 request->encoding = HTTPEncoding_GZIP;
                 maintenance_mode = true;
-                strcpy(sys_path, path);
+                strcpy(sys_path, get_hostpath());
             }
             return uri;
         }
@@ -791,7 +795,13 @@ FLASHMEM const char *file_redirect (http_request_t *request, const char *uri, vf
 
         maintenance_mode = false;
 
+#if LWIP_ALTCP_TLS
+        if(file_search(path, "/index.html.br", file, mode))
+            request->encoding = HTTPEncoding_Brotli;
+        else if(file_search(strcpy(path, flashfs ? flashfs->path : ""), "/index.html.gz", file, mode))
+#else
         if(file_search(path, "/index.html.gz", file, mode))
+#endif
             request->encoding = HTTPEncoding_GZIP;
         else
             file_search(path, "/index.html", file, mode);
@@ -801,7 +811,7 @@ FLASHMEM const char *file_redirect (http_request_t *request, const char *uri, vf
             if(s)
                 *s = '\0';
             vfs_fixpath(path);
-            strcpy(sys_path, flashfs == NULL || strcmp(path, "/embedded") ? path : flashfs->path);
+            strcpy(sys_path, flashfs == NULL || maintenance_mode ? get_hostpath() : flashfs->path);
             uri = "/index.html";
         }
     } else if(!strcmp(uri, "/favicon.ico") || !strcmp(uri, "/preferences.json"))
@@ -825,7 +835,7 @@ FLASHMEM static void webui_options (bool newopt)
     on_report_options(newopt);
 
     if(!newopt)
-        report_plugin("WebUI", "0.32");
+        report_plugin("WebUI", "0.33");
 }
 
 FLASHMEM void webui_init (void)

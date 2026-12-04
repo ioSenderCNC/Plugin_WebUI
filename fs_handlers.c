@@ -5,7 +5,7 @@
 
   Part of grblHAL
 
-  Copyright (c) 2020-2025 Terje Io
+  Copyright (c) 2020-2026 Terje Io
 
   Some parts of the code is based on test code by francoiscolas
   https://github.com/francoiscolas/multipart-parser/blob/master/tests.cpp
@@ -83,15 +83,23 @@ FLASHMEM static char *get_fullpath (char *path, char *filename)
     return strcat(strcat(strcpy(fullpath, vfs_fixpath(path)), "/"), filename);
 }
 
-FLASHMEM static int sd_scan_dir (json_out_t *files, char *path, uint_fast8_t depth)
+FLASHMEM static int _scan_dir (json_out_t *files, char *path, uint_fast8_t depth, bool skip_host)
 {
     int res = 0;
     bool scan = true, subdirs = false;
+    char *hostpath;
     vfs_dir_t *dir;
     vfs_dirent_t *dirent;
 #if WEBUI_ENABLE != 2
     vfs_stat_t st;
 #endif
+skip_host = false; // for now
+    if((hostpath = skip_host ? webui_get_sys_path() : NULL)) {
+        if(*hostpath == '/')
+            hostpath++;
+        if(*hostpath == '\0')
+            hostpath = NULL;
+    }
 
     if((dir = vfs_opendir(path)) == NULL) {
         json_end_array(files);
@@ -134,7 +142,7 @@ FLASHMEM static int sd_scan_dir (json_out_t *files, char *path, uint_fast8_t dep
         if((dirent = vfs_readdir(dir)) == NULL)
             break;
 
-        if(dirent->st_mode.directory) {
+        if(dirent->st_mode.directory && (hostpath == NULL || strcmp(dirent->name, hostpath))) {
 
             size_t pathlen = strlen(path);
 //          if(pathlen + strlen(get_name(&fno)) > (MAX_PATHLEN - 1))
@@ -142,7 +150,7 @@ FLASHMEM static int sd_scan_dir (json_out_t *files, char *path, uint_fast8_t dep
             subdirs = add_file(files, path, dirent, NULL);
             if(depth > 1) {
                 sprintf(&path[pathlen], "/%s", dirent->name);
-                if((res = sd_scan_dir(files, path, depth - 1)) != 0)
+                if((res = _scan_dir(files, path, depth - 1, false)) != 0)
                     break;
                 path[pathlen] = '\0';
             }
@@ -159,14 +167,14 @@ FLASHMEM static int sd_scan_dir (json_out_t *files, char *path, uint_fast8_t dep
 
 FLASHMEM bool fs_ls (json_out_t *root, char *path, char *status, vfs_drive_t *drive)
 {
-    bool ok;
+    bool ok, hide_hostpath = drive->removable && !webui_maintenance_mode() && !strcmp(path, "/"); // or not WebUIAuth_Admin ??
     json_out_t *files = root;
 
     if((ok = (root && json_start_array(root, "files")))) {
 
         vfs_fixpath(path);
 
-        if((ok = sd_scan_dir(files, path, 1) == 0 && json_add_string(root, "path", path))) {
+        if((ok = _scan_dir(files, path, 1, hide_hostpath) == 0 && json_add_string(root, "path", path))) {
 
             vfs_free_t *mount;
 
